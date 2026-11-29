@@ -187,6 +187,33 @@ async function fetchChapter(chapter){
   return {he, en};
 }
 
+function gematria(str){
+  const V={'א':1,'ב':2,'ג':3,'ד':4,'ה':5,'ו':6,'ז':7,'ח':8,'ט':9,'י':10,'כ':20,'ך':20,'ל':30,'מ':40,'ם':40,'נ':50,'ן':50,'ס':60,'ע':70,'פ':80,'ף':80,'צ':90,'ץ':90,'ק':100,'ר':200,'ש':300,'ת':400};
+  let n=0; for(const ch of String(str)){ if(V[ch]) n+=V[ch]; } return n;
+}
+const BAVLI={"בבלי חולין":"Chullin","בבלי ברכות":"Berakhot","בבלי סוטה":"Sotah","בבלי סנהדרין":"Sanhedrin","בבלי מגילה":"Megillah","בבלי תענית":"Taanit","בבלי ערכין":"Arakhin","בבלי סוכה":"Sukkah","בבלי כתובות":"Ketubot","בבלי יומא":"Yoma","בבלי עבודה זרה":"Avodah_Zarah","בבלי פסחים":"Pesachim","בבלי שבת":"Shabbat","בבלי קידושין":"Kiddushin","בבלי ראש השנה":"Rosh_Hashanah","בבלי מנחות":"Menachot","בבלי זבחים":"Zevachim","בבלי נדרים":"Nedarim"};
+const RABBAH={"בראשית רבה":"Bereishit_Rabbah","שמות רבה":"Shemot_Rabbah","ויקרא רבה":"Vayikra_Rabbah","במדבר רבה":"Bamidbar_Rabbah","דברים רבה":"Devarim_Rabbah"};
+const TANPAR={"עקב":"Eikev","כי תשא":"Ki_Tisa","ואתחנן":"Vaetchanan","ראה":"Reeh","שופטים":"Shoftim","בראשית":"Bereshit","נח":"Noach","לך לך":"Lech_Lecha","יתרו":"Yitro","בשלח":"Beshalach"};
+function stripMarks(x){ return String(x||"").replace(/["'׳״’′]/g,"").trim(); }
+function srcRef(work,locus){
+  work=(work||"").trim(); locus=(locus||"").trim();
+  if(BAVLI[work]){ if(!locus) return null; const daf=gematria(stripMarks(locus)); if(!daf) return null; const amud=locus.includes(":")?"b":"a"; return {sef:BAVLI[work]+"."+daf+amud}; }
+  if(work==="ספרי דברים"){ if(!locus) return null; const n=gematria(stripMarks(locus)); if(!n) return null; return {sef:"Sifrei_Devarim."+n}; }
+  if(RABBAH[work]){ if(!locus) return null; const n=gematria(stripMarks(locus)); if(!n) return null; return {sef:RABBAH[work]+"."+n}; }
+  if(work==="מדרש תנחומא"){ const m=locus.match(/^(.+?)\s+(\S+)$/); if(!m) return null; const par=TANPAR[m[1].trim()]; const n=gematria(stripMarks(m[2])); if(!par||!n) return null; return {sef:"Midrash_Tanchuma,_"+par+"."+n}; }
+  return null;
+}
+async function fetchSource(sef){
+  const url="https://www.sefaria.org/api/v3/texts/"+encodeURIComponent(sef)+"?version=hebrew";
+  const res=await fetch(url); if(!res.ok) throw new Error("Sefaria "+res.status);
+  const data=await res.json();
+  const vs=data.versions||[];
+  const t=(vs.find(v=>(v.language||"").startsWith("he"))||{}).text;
+  function flat(x){ return Array.isArray(x)?x.map(flat).join(" "):(x==null?"":String(x)); }
+  return flat(t).replace(/<[^>]+>/g," ").replace(/\s+/g," ").trim();
+}
+
+
 const STATUS = {
   agree:{label:"מוסכם — הצלבה", c:"#16a34a", icon:"\u25CF"},
   differ:{label:"מקורות שונים", c:"#d97706", icon:"\u25D0"},
@@ -206,6 +233,12 @@ function App(){
   const [verdicts,setVerdicts] = useState(()=>{ try{return JSON.parse(localStorage.getItem("rashi_verdicts")||"{}");}catch(e){return {};} });
   const [panelOpen,setPanelOpen] = useState({});
   const [diffOpen,setDiffOpen] = useState({});
+  const [srcOpen,setSrcOpen] = useState({});
+  const [srcCache,setSrcCache] = useState({});
+  function toggleSrc(key,sef){
+    setSrcOpen(p=>({...p,[key]:!p[key]}));
+    setSrcCache(p=>{ if(p[key]) return p; fetchSource(sef).then(txt=>setSrcCache(q=>({...q,[key]:{text:txt}}))).catch(e=>setSrcCache(q=>({...q,[key]:{error:String(e.message||e)}}))); return {...p,[key]:{loading:true}}; });
+  }
   useEffect(()=>{ try{localStorage.setItem("rashi_verdicts",JSON.stringify(verdicts));}catch(e){} },[verdicts]);
   const setVerdict=(k,patch)=> setVerdicts(p=>{ const n={...p}; if(patch===null){delete n[k];} else {n[k]={...(n[k]||{}),...patch};} return n; });
 
@@ -375,16 +408,19 @@ function App(){
                   <button onClick={()=>setPanelOpen(p=>({...p,[cm.cid]:!p[cm.cid]}))} style={{marginInlineStart:"auto",fontSize:11,padding:"2px 9px",borderRadius:5,cursor:"pointer",border:"1px solid #7c3aed",background: panelOpen[cm.cid]?"#7c3aed":"#fff",color: panelOpen[cm.cid]?"#fff":"#7c3aed"}}>הכרעת חוקר</button>
                 </div>
                 <div dir="ltr" style={{display:"flex",gap:6,flexWrap:"wrap",marginBottom:6}}>
-                  {cm.tc.map((r,j)=>{ const cc=colorFor(canon(r.group)); const r_=rej("tc:"+j); return (
-                    <span key={"t"+j} style={{fontSize:11,padding:"2px 7px",borderRadius:4,
-                      background:cc.c,color:"#fff",opacity:r_?0.4:1,textDecoration:r_?"line-through":"none"}}>
-                      {(r.work+" "+(r.locus||"")).trim()}
-                      <span style={{opacity:.8,fontStyle:"italic"}}> · TC{details&&r.conf?(" · "+r.conf):""}</span>
+                  {cm.tc.map((r,j)=>{ const cc=colorFor(canon(r.group)); const r_=rej("tc:"+j); const sr=srcRef(r.work,r.locus); const sk=cm.cid+"|tcsrc"+j; return (
+                    <span key={"t"+j} style={{display:"inline-flex",alignItems:"stretch",borderRadius:4,overflow:"hidden",border:"1px solid "+cc.c,opacity:r_?0.4:1,textDecoration:r_?"line-through":"none"}}>
+                      <span style={{fontSize:11,padding:"2px 7px",background:cc.c,color:"#fff"}}>
+                        {(r.work+" "+(r.locus||"")).trim()}
+                        <span style={{opacity:.8,fontStyle:"italic"}}> · TC{details&&r.conf?(" · "+r.conf):""}</span>
+                      </span>
+                      {sr && <button onClick={()=>toggleSrc(sk,sr.sef)} style={{fontSize:10,padding:"0 7px",cursor:"pointer",border:"none",fontWeight:"bold",background:srcOpen[sk]?"#1e3a8a":"#dbeafe",color:srcOpen[sk]?"#fff":"#1e3a8a"}}>מקור</button>}
                     </span>
                   );})}
-                  {(cm.gel||[]).map((r,j)=>{ const cc=colorFor(canon(r.group)); const r_=rej("gel:"+j); return (
-                    <span key={"g"+j} style={{fontSize:11,padding:"2px 7px",borderRadius:4,background:cc.c,color:"#fff",display:"inline-flex",gap:4,alignItems:"center",opacity:r_?0.4:1,textDecoration:r_?"line-through":"none"}}>
-                      📖 {(r.work+" "+(r.locus||"")).trim()} <span style={{opacity:.85,fontStyle:"italic"}}>· גלברד</span>
+                  {(cm.gel||[]).map((r,j)=>{ const cc=colorFor(canon(r.group)); const r_=rej("gel:"+j); const sr=srcRef(r.work,r.locus); const sk=cm.cid+"|gelsrc"+j; return (
+                    <span key={"g"+j} style={{display:"inline-flex",alignItems:"stretch",borderRadius:4,overflow:"hidden",border:"1px solid "+cc.c,opacity:r_?0.4:1,textDecoration:r_?"line-through":"none"}}>
+                      <span style={{fontSize:11,padding:"2px 7px",background:cc.c,color:"#fff",display:"inline-flex",gap:4,alignItems:"center"}}>📖 {(r.work+" "+(r.locus||"")).trim()} <span style={{opacity:.85,fontStyle:"italic"}}>· גלברד</span></span>
+                      {sr && <button onClick={()=>toggleSrc(sk,sr.sef)} style={{fontSize:10,padding:"0 7px",cursor:"pointer",border:"none",fontWeight:"bold",background:srcOpen[sk]?"#1e3a8a":"#dbeafe",color:srcOpen[sk]?"#fff":"#1e3a8a"}}>מקור</button>}
                     </span>
                   );})}
                   {cm.sef.filter(g=> !cm.tc.some(r=>canon(r.group)===canon(g))).map((g,j)=>{ const cc=colorFor(canon(g)); const r_=rej("sef:"+canon(g)); return (
@@ -416,6 +452,24 @@ function App(){
                       {a.url && <a href={a.url} target="_blank" rel="noopener" style={{color:"#2563eb",fontWeight:"normal"}}>↗ פתח בספריא</a>}
                     </div>
                     <DiffView data={a} />
+                  </div>
+                );})}
+                {cm.tc.map((r,j)=>{ const sk=cm.cid+"|tcsrc"+j; if(!srcOpen[sk]) return null; const sc=srcCache[sk]||{}; const sr=srcRef(r.work,r.locus); return (
+                  <div key={"ts"+j} dir="rtl" style={{marginTop:8,background:"#eff6ff",border:"1px solid #bfdbfe",borderRadius:8,padding:"8px 12px"}}>
+                    <div style={{fontSize:11,color:"#1e40af",marginBottom:4,fontWeight:"bold",display:"flex",gap:8,alignItems:"center",flexWrap:"wrap"}}>
+                      <span>{(r.work+" "+(r.locus||"")).trim()} · תורת חיים</span>
+                      {sr && <a href={"https://www.sefaria.org/"+sr.sef} target="_blank" rel="noopener" style={{color:"#2563eb",fontWeight:"normal"}}>↗ פתח בספריא</a>}
+                    </div>
+                    <div style={{fontSize:16,lineHeight:1.8}}>{sc.loading?"טוען…":sc.error?("לא ניתן לטעון מספריא ("+sc.error+")"):sc.text}</div>
+                  </div>
+                );})}
+                {(cm.gel||[]).map((r,j)=>{ const sk=cm.cid+"|gelsrc"+j; if(!srcOpen[sk]) return null; const sc=srcCache[sk]||{}; const sr=srcRef(r.work,r.locus); return (
+                  <div key={"gs"+j} dir="rtl" style={{marginTop:8,background:"#eff6ff",border:"1px solid #bfdbfe",borderRadius:8,padding:"8px 12px"}}>
+                    <div style={{fontSize:11,color:"#1e40af",marginBottom:4,fontWeight:"bold",display:"flex",gap:8,alignItems:"center",flexWrap:"wrap"}}>
+                      <span>{(r.work+" "+(r.locus||"")).trim()} · גלברד</span>
+                      {sr && <a href={"https://www.sefaria.org/"+sr.sef} target="_blank" rel="noopener" style={{color:"#2563eb",fontWeight:"normal"}}>↗ פתח בספריא</a>}
+                    </div>
+                    <div style={{fontSize:16,lineHeight:1.8}}>{sc.loading?"טוען…":sc.error?("לא ניתן לטעון מספריא ("+sc.error+")"):sc.text}</div>
                   </div>
                 );})}
                 {(cm.gnote||[]).map((n,j)=>(
