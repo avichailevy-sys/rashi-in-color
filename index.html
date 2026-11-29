@@ -371,7 +371,7 @@ function App(){
   },[user]);
   function sendLink(e){ e.preventDefault(); if(!sb) return; const em=authEmail.trim().toLowerCase();
     const allow=window.RASHI_ALLOWED_EMAILS||[]; if(allow.length && allow.indexOf(em)<0){ setAuthMsg("האימייל אינו ברשימת החוקרים המורשים."); return; }
-    setAuthMsg("שולח…"); sb.auth.signInWithOtp({email:authEmail.trim()}).then(({error})=> setAuthMsg(error?("שגיאה: "+error.message):"נשלח קישור כניסה לאימייל שלך."));
+    setAuthMsg("שולח…"); sb.auth.signInWithOtp({email:authEmail.trim(), options:{emailRedirectTo: window.location.href.split("#")[0].split("?")[0]}}).then(({error})=> setAuthMsg(error?("שגיאה: "+error.message):"נשלח קישור כניסה לאימייל שלך."));
   }
   function addCustomSource(cid, work, locus, note, done){ if(!sb||!user||!work.trim()) return;
     sb.from("custom_sources").insert({user_id:user.id,user_email:user.email,cid,work:work.trim(),locus:(locus||"").trim(),note:(note||"").trim()}).select().then(({data,error})=>{
