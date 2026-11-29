@@ -7,6 +7,18 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.2/babel.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+<script>
+  /* ===== Rashi in Color — backend config =====
+     After creating your Supabase project, paste its values below (Dashboard → Project Settings → API).
+     Leave empty to keep working in local-only mode (verdicts saved in this browser only). */
+  window.SUPABASE_URL = "https://igxslmqwuisuoxpvmstj.supabase.co";            /* e.g. https://abcdefgh.supabase.co */
+  window.SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImlneHNsbXF3dWlzdW94cHZtc3RqIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTU5NTg0NDksImV4cCI6MjExMTUzNDQ0OX0.IWQIJ3_-m92f_a-ll5_q5ZSB_cAPXnA2OgcSJIwZTVs";       /* the public anon key */
+  window.RASHI_ALLOWED_EMAILS = [];    /* optional allowlist of researcher emails (lowercase); [] = anyone who signs in */
+  window.__sb = (window.SUPABASE_URL && window.SUPABASE_ANON_KEY && window.supabase)
+    ? window.supabase.createClient(window.SUPABASE_URL, window.SUPABASE_ANON_KEY)
+    : null;
+</script>
 <style>body{margin:0;background:#f8fafc}</style>
 </head>
 <body>
@@ -175,6 +187,23 @@ function SynopsisView({cm, cands, hidden, toggle}){
   );
 }
 
+function AddSourceForm({onAdd}){
+  const [w,setW]=React.useState(""); const [l,setL]=React.useState(""); const [nt,setNt]=React.useState(""); const [msg,setMsg]=React.useState("");
+  return (
+    <div dir="rtl" style={{marginTop:8,padding:"7px 9px",borderRadius:6,background:"#ecfeff",border:"1px dashed #67e8f9"}}>
+      <div style={{fontSize:11,color:"#0e7490",fontWeight:"bold",marginBottom:5}}>➕ הוסף מקור שמצאת (לא מופיע במערכת)</div>
+      <div style={{display:"flex",gap:6,flexWrap:"wrap",alignItems:"center"}}>
+        <input value={w} onChange={e=>setW(e.target.value)} placeholder="חיבור (למשל מדרש תהלים)" style={{fontSize:12,padding:"4px 7px",borderRadius:5,border:"1px solid #a5f3fc",minWidth:160}} />
+        <input value={l} onChange={e=>setL(e.target.value)} placeholder="מיקום (למשל ט״ו)" style={{fontSize:12,padding:"4px 7px",borderRadius:5,border:"1px solid #a5f3fc",width:120}} />
+        <input value={nt} onChange={e=>setNt(e.target.value)} placeholder="הערה" style={{fontSize:12,padding:"4px 7px",borderRadius:5,border:"1px solid #a5f3fc",minWidth:120,flex:1}} />
+        <button onClick={()=>{ if(!w.trim()){setMsg("יש להזין שם חיבור");return;} onAdd(w,l,nt,(err)=>{ if(err){setMsg(err);} else {setW("");setL("");setNt("");setMsg("נוסף.");} }); }}
+          style={{fontSize:12,padding:"4px 11px",borderRadius:5,border:"1px solid #0891b2",background:"#0891b2",color:"#fff",cursor:"pointer"}}>הוסף</button>
+        {msg && <span style={{fontSize:11,color:"#0e7490"}}>{msg}</span>}
+      </div>
+    </div>
+  );
+}
+
 const EKEV = [
   { chapter: 7, from: 12, to: 26 },
   { chapter: 8, from: 1, to: 20 },
@@ -319,6 +348,48 @@ function App(){
   const [actOnly,setActOnly] = useState(false);
   const [showLate,setShowLate] = useState(false);
   const [verdicts,setVerdicts] = useState(()=>{ try{return JSON.parse(localStorage.getItem("rashi_verdicts")||"{}");}catch(e){return {};} });
+  const sb = window.__sb;
+  const [user,setUser] = useState(null);
+  const [authEmail,setAuthEmail] = useState("");
+  const [authMsg,setAuthMsg] = useState("");
+  const [customSources,setCustomSources] = useState({});
+  useEffect(()=>{ if(!sb) return; let on=true;
+    sb.auth.getSession().then(({data})=>{ if(on) setUser((data&&data.session&&data.session.user)||null); });
+    const r=sb.auth.onAuthStateChange((_e,sess)=> setUser((sess&&sess.user)||null));
+    return ()=>{ on=false; if(r&&r.data&&r.data.subscription) r.data.subscription.unsubscribe(); };
+  },[]);
+  useEffect(()=>{ if(!sb||!user) return;
+    sb.from("verdicts").select("*").eq("user_id",user.id).then(({data,error})=>{
+      if(error||!data) return; const obj={};
+      data.forEach(r=>{ obj[r.vkey]={status:r.status||undefined,relation:r.relation||undefined,note:r.note||undefined,fusion:!!r.fusion}; });
+      setVerdicts(obj);
+    });
+    sb.from("custom_sources").select("*").then(({data})=>{ if(!data) return; const m={};
+      data.forEach(r=>{ (m[r.cid]=m[r.cid]||[]).push({id:r.id,work:r.work,locus:r.locus,note:r.note,user:r.user_email,own:r.user_id===user.id}); });
+      setCustomSources(m);
+    });
+  },[user]);
+  function sendLink(e){ e.preventDefault(); if(!sb) return; const em=authEmail.trim().toLowerCase();
+    const allow=window.RASHI_ALLOWED_EMAILS||[]; if(allow.length && allow.indexOf(em)<0){ setAuthMsg("האימייל אינו ברשימת החוקרים המורשים."); return; }
+    setAuthMsg("שולח…"); sb.auth.signInWithOtp({email:authEmail.trim()}).then(({error})=> setAuthMsg(error?("שגיאה: "+error.message):"נשלח קישור כניסה לאימייל שלך."));
+  }
+  function addCustomSource(cid, work, locus, note, done){ if(!sb||!user||!work.trim()) return;
+    sb.from("custom_sources").insert({user_id:user.id,user_email:user.email,cid,work:work.trim(),locus:(locus||"").trim(),note:(note||"").trim()}).select().then(({data,error})=>{
+      if(error||!data||!data[0]){ if(done) done("שגיאה בשמירה"); return; }
+      setCustomSources(p=>({...p,[cid]:[...(p[cid]||[]),{id:data[0].id,work:work.trim(),locus:(locus||"").trim(),note:(note||"").trim(),user:user.email,own:true}]}));
+      if(done) done(null);
+    });
+  }
+  async function exportCSV(){
+    const esc=(c)=>'"'+String(c==null?"":c).replace(/"/g,'""')+'"';
+    let rows=[["type","user","comment","attribution","relation","status","note","fusion","updated"]];
+    if(sb){ const r1=await sb.from("verdicts").select("*"); (r1.data||[]).forEach(r=>rows.push(["verdict",r.user_email||r.user_id,r.cid||"",r.attr_id||"",r.relation||"",r.status||"",r.note||"",r.fusion?"1":"",r.updated_at||""]));
+      const r2=await sb.from("custom_sources").select("*"); (r2.data||[]).forEach(r=>rows.push(["custom_source",r.user_email||r.user_id,r.cid||"",(r.work+" "+(r.locus||"")).trim(),"","",r.note||"","",r.created_at||""]));
+    } else { Object.keys(verdicts).forEach(k=>{ const v=verdicts[k]; rows.push(["verdict","(local)",k.split("|")[0],(k.split("|")[1]||""),v.relation||"",v.status||"",v.note||"",v.fusion?"1":"",""]); }); }
+    const csv=rows.map(r=>r.map(esc).join(",")).join("\n");
+    const blob=new Blob(["\ufeff"+csv],{type:"text/csv;charset=utf-8"}); const url=URL.createObjectURL(blob);
+    const a=document.createElement("a"); a.href=url; a.download="rashi-verdicts.csv"; document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url);
+  }
   const [panelOpen,setPanelOpen] = useState({});
   const [diffOpen,setDiffOpen] = useState({});
   const [srcOpen,setSrcOpen] = useState({});
@@ -331,7 +402,10 @@ function App(){
     setSrcCache(p=>{ if(p[key]) return p; fetchSource(sef).then(txt=>setSrcCache(q=>({...q,[key]:{text:txt}}))).catch(e=>setSrcCache(q=>({...q,[key]:{error:String(e.message||e)}}))); return {...p,[key]:{loading:true}}; });
   }
   useEffect(()=>{ try{localStorage.setItem("rashi_verdicts",JSON.stringify(verdicts));}catch(e){} },[verdicts]);
-  const setVerdict=(k,patch)=> setVerdicts(p=>{ const n={...p}; if(patch===null){delete n[k];} else {n[k]={...(n[k]||{}),...patch};} return n; });
+  const setVerdict=(k,patch)=> setVerdicts(p=>{ const n={...p}; if(patch===null){delete n[k];} else {n[k]={...(n[k]||{}),...patch};}
+    if(sb&&user){ if(patch===null){ sb.from("verdicts").delete().match({user_id:user.id,vkey:k}); }
+      else { const v=n[k]||{}; const parts=k.split("|"); sb.from("verdicts").upsert({user_id:user.id,user_email:user.email,vkey:k,cid:parts[0],attr_id:parts[1]||"",relation:v.relation||null,status:v.status||null,note:v.note||null,fusion:!!v.fusion,updated_at:new Date().toISOString()},{onConflict:"user_id,vkey"}).then(()=>{}); } }
+    return n; });
 
   useEffect(()=>{
     let cancel=false;
@@ -409,6 +483,17 @@ function App(){
   return (
     <div style={{fontFamily:"Georgia, serif", maxWidth:940, margin:"0 auto", padding:20, color:"#1e293b"}}>
       <h1 style={{fontSize:24, marginBottom:4}}>רש"י בצבעים — פרשת עקב <span style={{fontSize:14,color:"#7c3aed"}}>· גרסה 0.2</span></h1>
+      <div dir="rtl" style={{display:"flex",alignItems:"center",gap:10,flexWrap:"wrap",fontSize:13,margin:"8px 0",padding:"7px 10px",borderRadius:8,background:"#f1f5f9",border:"1px solid #e2e8f0"}}>
+        {sb ? (user
+          ? <span style={{color:"#0f172a"}}>מחובר: <b>{user.email}</b> <button onClick={()=>sb.auth.signOut()} style={{marginInlineStart:6,fontSize:12,padding:"2px 8px",borderRadius:5,border:"1px solid #cbd5e1",background:"#fff",cursor:"pointer"}}>התנתק</button></span>
+          : <form onSubmit={sendLink} style={{display:"inline-flex",gap:6,alignItems:"center"}}>
+              <input type="email" required value={authEmail} onChange={e=>setAuthEmail(e.target.value)} placeholder="אימייל חוקר" style={{fontSize:13,padding:"4px 8px",borderRadius:5,border:"1px solid #cbd5e1"}} />
+              <button type="submit" style={{fontSize:12,padding:"3px 10px",borderRadius:5,border:"1px solid #7c3aed",background:"#7c3aed",color:"#fff",cursor:"pointer"}}>שלח קישור כניסה</button>
+            </form>
+        ) : <span style={{color:"#92400e"}}>מצב מקומי — ההכרעות נשמרות בדפדפן זה בלבד (השרת לא מוגדר עדיין).</span>}
+        {authMsg && <span style={{color:"#475569",fontSize:12}}>{authMsg}</span>}
+        <button onClick={exportCSV} style={{marginInlineStart:"auto",fontSize:12,padding:"3px 10px",borderRadius:5,border:"1px solid #0891b2",background:"#fff",color:"#0891b2",cursor:"pointer"}}>⬇ ייצוא CSV</button>
+      </div>
       <p dir="rtl" style={{fontSize:13, color:"#64748b", marginTop:0, lineHeight:1.6}}>
         פירוש רש"י (דברים ז׳:י״ב–י״א:כ״ה) עם שכבות ייחוס: <b>ספריא</b>, <b>תורת חיים</b>, <b>גלברד</b> (לפשוטו של רש"י · מקור 7 — כל עקב), ו-<b>ACT</b> (יישור חישובי · מקור 8).
         חדש בגרסה זו: <b>פאנל הכרעת חוקר</b> בפאנל <b>הכרעת החוקר</b>, לכל ייחוס אפשר לבחור <b>סוג זיקה</b> ו<b>אישור/פסילה</b> והערה, ולסמן <b>הלחם</b> 🔗 (שילוב של שני מקורות או יותר בתגובה אחת). נשמר מקומית. לכל התאמת ACT כפתור <b>diff</b> — טקסט רש"י מול המקור, מילים תואמות מודגשות.
@@ -487,6 +572,7 @@ function App(){
               ...((cm.gel)||[]).map((r,j)=>({id:"gel:"+j,kind:"גלברד",label:(r.work||canon(r.group)),loc:r.locus,note:r.note,color:colorFor(canon(r.group)).c})),
               ...cm.sef.filter(g=>!cm.tc.some(r=>canon(r.group)===canon(g))).map((g)=>({id:"sef:"+canon(g),kind:"ספריא",label:canon(g),color:colorFor(canon(g)).c})),
               ...(cm.act||[]).map((a,j)=>({id:"act:"+j,kind:a.late?"ACT · לקט מאוחר":"ACT",label:a.work,score:a.score,color:a.late?"#a8a29e":"#7c3aed",diffData:(a.rashi&&a.rashi.length)?a:null,late:a.late})),
+              ...((customSources[cm.cid])||[]).map((cs)=>({id:"cust:"+cs.id,kind:"חוקר · "+(cs.user||""),label:(cs.work+" "+(cs.locus||"")).trim(),color:"#0891b2",custom:true})),
             ];
             const anyConfirmed = Object.keys(verdicts).some(k=>k.indexOf(cm.cid+"|")===0 && verdicts[k] && (verdicts[k].status==="confirmed" || verdicts[k].relation==="direct"));
             return (
@@ -532,6 +618,11 @@ function App(){
                         background: diffOpen[dk]?"#4c1d95":"#c4b5fd", color: diffOpen[dk]?"#fff":"#4c1d95"}}>diff</button>}
                     </span>
                   );})}
+                  {((customSources[cm.cid])||[]).map((cs)=>(
+                    <span key={"cs"+cs.id} title={cs.note||""} style={{fontSize:11,padding:"2px 7px",borderRadius:4,background:"#0891b2",color:"#fff",display:"inline-flex",gap:4,alignItems:"center"}}>
+                      ➕ {(cs.work+" "+(cs.locus||"")).trim()} <span style={{opacity:.8,fontStyle:"italic"}}>· חוקר</span>
+                    </span>
+                  ))}
                   {isNone && <span style={{fontSize:11,color:"#94a3b8"}}>רש"י עצמאי?</span>}
                   {anyConfirmed && <span style={{fontSize:11,padding:"2px 7px",borderRadius:4,background:"#d97706",color:"#fff"}}>✓ מאושר · חוקר</span>}
                   {(()=>{ const fm=attrs.filter(a=>{const vv=verdicts[cm.cid+"|"+a.id];return vv&&vv.fusion;}); return fm.length>=2 ? <span style={{fontSize:11,padding:"2px 8px",borderRadius:4,background:"#0f766e",color:"#fff"}}>🔗 הלחם: {fm.map(a=>a.label).join(" + ")}</span> : null; })()}
@@ -607,6 +698,8 @@ function App(){
                         {a.diffData && diffOpen[vk] && <DiffView data={a.diffData} />}
                       </div>
                     );})}
+                    {sb && user && <AddSourceForm onAdd={(w,l,nt,done)=>addCustomSource(cm.cid,w,l,nt,done)} />}
+                    {sb && !user && <div dir="rtl" style={{fontSize:11,color:"#92400e",marginTop:6}}>התחבר כדי להוסיף מקור חדש ולשמור הכרעות בשרת.</div>}
                   </div>
                 )}
               </div>
