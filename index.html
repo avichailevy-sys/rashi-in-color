@@ -139,6 +139,42 @@ function DiffView({data}){
   );
 }
 
+function SynopsisView({cm, cands, hidden, toggle}){
+  const words=(arr)=> (arr||[]).map((w,i)=>(
+    <span key={i} style={{background: w.m?"#fde68a":"transparent", color:w.m?"#78350f":"#334155", padding:"0 2px", borderRadius:3}}>{w.t} </span>
+  ));
+  const visible = cands.map((c,j)=>({c,j})).filter(x=>!hidden[cm.cid+"|"+x.j]);
+  const colW = 260;
+  return (
+    <div dir="rtl" style={{marginTop:8,background:"#faf5ff",border:"1px solid #e9d5ff",borderRadius:8,padding:"8px 12px"}}>
+      <div style={{fontSize:11,color:"#6d28d9",fontWeight:"bold",marginBottom:6}}>סינופסיס — רש"י מול המקבילות (מודגש בצהוב = מילים תואמות)</div>
+      <div style={{display:"flex",flexWrap:"wrap",gap:"4px 12px",marginBottom:8}}>
+        {cands.map((c,j)=>(
+          <label key={j} style={{fontSize:11,display:"inline-flex",alignItems:"center",gap:3,cursor:"pointer",color:"#4c1d95"}}>
+            <input type="checkbox" checked={!hidden[cm.cid+"|"+j]} onChange={()=>toggle(cm.cid+"|"+j)} />
+            {c.ref||c.work}{c.late?" ⏳":""}
+          </label>
+        ))}
+      </div>
+      <div style={{display:"flex",gap:8,overflowX:"auto",paddingBottom:4,alignItems:"stretch"}}>
+        <div style={{flex:"0 0 "+colW+"px",minWidth:colW,background:"#fff",border:"2px solid #cbd5e1",borderRadius:6,padding:"6px 9px"}}>
+          <div style={{fontSize:11,fontWeight:"bold",color:"#0f172a",marginBottom:4,borderBottom:"1px solid #e2e8f0",paddingBottom:3}}>רש"י</div>
+          <div style={{fontSize:14,lineHeight:1.9}}>{cm.heText}</div>
+        </div>
+        {visible.map(({c,j})=>(
+          <div key={j} style={{flex:"0 0 "+colW+"px",minWidth:colW,background:"#fff",border:"1px solid #ddd6fe",borderRadius:6,padding:"6px 9px"}}>
+            <div style={{fontSize:11,fontWeight:"bold",color:"#6d28d9",marginBottom:4,borderBottom:"1px solid #ede9fe",paddingBottom:3,display:"flex",justifyContent:"space-between",gap:6}}>
+              <span>{c.ref||c.work}</span><span style={{color:"#94a3b8",fontWeight:"normal"}}>{c.score}</span>
+            </div>
+            <div style={{fontSize:14,lineHeight:1.9}}>{words(c.source)}</div>
+          </div>
+        ))}
+        {visible.length===0 && <div style={{fontSize:12,color:"#94a3b8",padding:"8px"}}>כל העמודות מוסתרות — סמן מקבילה להצגה.</div>}
+      </div>
+    </div>
+  );
+}
+
 const EKEV = [
   { chapter: 7, from: 12, to: 26 },
   { chapter: 8, from: 1, to: 20 },
@@ -286,6 +322,9 @@ function App(){
   const [panelOpen,setPanelOpen] = useState({});
   const [diffOpen,setDiffOpen] = useState({});
   const [srcOpen,setSrcOpen] = useState({});
+  const [synOpen,setSynOpen] = useState({});
+  const [synHidden,setSynHidden] = useState({});
+  const toggleSynCol=(k)=>setSynHidden(p=>({...p,[k]:!p[k]}));
   const [srcCache,setSrcCache] = useState({});
   function toggleSrc(key,sef){
     setSrcOpen(p=>({...p,[key]:!p[key]}));
@@ -457,7 +496,8 @@ function App(){
                   <span style={{fontSize:11,color:"#64748b",fontFamily:"monospace"}}>Deut. {cm.ref}</span>
                   <span style={{fontSize:11,fontWeight:"bold",color:st.c}}>{st.icon} {st.label}</span>
                   {faint && <span style={{fontSize:10,color:"#7c3aed",fontStyle:"italic"}}>· הצעת ACT (לא מאושר)</span>}
-                  <button onClick={()=>setPanelOpen(p=>({...p,[cm.cid]:!p[cm.cid]}))} style={{marginInlineStart:"auto",fontSize:11,padding:"2px 9px",borderRadius:5,cursor:"pointer",border:"1px solid #7c3aed",background: panelOpen[cm.cid]?"#7c3aed":"#fff",color: panelOpen[cm.cid]?"#fff":"#7c3aed"}}>הכרעת חוקר</button>
+                  {(()=>{ const cands=(cm.act||[]).filter(a=>a.rashi&&a.rashi.length&&(!a.late||showLate)); return cands.length>=2 ? <button onClick={()=>setSynOpen(p=>({...p,[cm.cid]:!p[cm.cid]}))} style={{marginInlineStart:"auto",fontSize:11,padding:"2px 9px",borderRadius:5,cursor:"pointer",border:"1px solid #7c3aed",background: synOpen[cm.cid]?"#7c3aed":"#fff",color: synOpen[cm.cid]?"#fff":"#7c3aed"}}>סינופסיס</button> : null; })()}
+                  <button onClick={()=>setPanelOpen(p=>({...p,[cm.cid]:!p[cm.cid]}))} style={{fontSize:11,padding:"2px 9px",borderRadius:5,cursor:"pointer",border:"1px solid #7c3aed",background: panelOpen[cm.cid]?"#7c3aed":"#fff",color: panelOpen[cm.cid]?"#fff":"#7c3aed"}}>הכרעת חוקר</button>
                 </div>
                 <div dir="ltr" style={{display:"flex",gap:6,flexWrap:"wrap",marginBottom:6}}>
                   {cm.tc.map((r,j)=>{ const cc=colorFor(canon(r.group)); const r_=rej("tc:"+j); const sr=srcRef(r.work,r.locus); const sk=cm.cid+"|tcsrc"+j; return (
@@ -497,6 +537,7 @@ function App(){
                   {(()=>{ const fm=attrs.filter(a=>{const vv=verdicts[cm.cid+"|"+a.id];return vv&&vv.fusion;}); return fm.length>=2 ? <span style={{fontSize:11,padding:"2px 8px",borderRadius:4,background:"#0f766e",color:"#fff"}}>🔗 הלחם: {fm.map(a=>a.label).join(" + ")}</span> : null; })()}
                 </div>
                 <div style={{fontSize:18,lineHeight:1.7}}>{cm.heText}</div>
+                {synOpen[cm.cid] && (()=>{ const cands=(cm.act||[]).filter(a=>a.rashi&&a.rashi.length&&(!a.late||showLate)); return <SynopsisView cm={cm} cands={cands} hidden={synHidden} toggle={toggleSynCol} />; })()}
                 {(cm.act||[]).map((a,j)=>{ const dk=cm.cid+"|act"+j; if(!diffOpen[dk]||!(a.rashi&&a.rashi.length)||(a.late&&!showLate)) return null; return (
                   <div key={"d"+j} dir="rtl" style={{marginTop:8,background:"#faf5ff",border:"1px solid #e9d5ff",borderRadius:8,padding:"8px 12px"}}>
                     <div style={{fontSize:11,color:"#6d28d9",marginBottom:4,fontWeight:"bold",display:"flex",gap:8,alignItems:"center",flexWrap:"wrap"}}>
