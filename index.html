@@ -16,7 +16,13 @@
   window.SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImlneHNsbXF3dWlzdW94cHZtc3RqIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTU5NTg0NDksImV4cCI6MjExMTUzNDQ0OX0.IWQIJ3_-m92f_a-ll5_q5ZSB_cAPXnA2OgcSJIwZTVs";       /* the public anon key */
   window.RASHI_ALLOWED_EMAILS = [];    /* optional allowlist of researcher emails (lowercase); [] = anyone who signs in */
   window.__sb = (window.SUPABASE_URL && window.SUPABASE_ANON_KEY && window.supabase)
-    ? window.supabase.createClient(window.SUPABASE_URL, window.SUPABASE_ANON_KEY)
+    ? window.supabase.createClient(window.SUPABASE_URL, window.SUPABASE_ANON_KEY, {
+        auth: {
+          persistSession: true,       /* stay logged in across visits; confirm email only the first time */
+          autoRefreshToken: true,     /* keep the session alive, no new link needed */
+          detectSessionInUrl: true    /* log in when returning from the magic link */
+        }
+      })
     : null;
 </script>
 <style>body{margin:0;background:#f8fafc}</style>
