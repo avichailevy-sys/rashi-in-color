@@ -357,6 +357,7 @@ function App(){
   const [authMsg,setAuthMsg] = useState("");
   const [customSources,setCustomSources] = useState({});
   const [othersVerdicts,setOthersVerdicts] = useState({});
+  const [dbMsg,setDbMsg] = useState("");
   useEffect(()=>{ if(!sb) return; let on=true;
     sb.auth.getSession().then(({data})=>{ if(on) setUser((data&&data.session&&data.session.user)||null); });
     const r=sb.auth.onAuthStateChange((_e,sess)=> setUser((sess&&sess.user)||null));
@@ -364,13 +365,15 @@ function App(){
   },[]);
   useEffect(()=>{ if(!sb||!user) return;
     sb.from("verdicts").select("*").then(({data,error})=>{
-      if(error||!data){ setVerdicts({}); setOthersVerdicts({}); return; }
-      const own={}; const others={};
+      if(error){ setVerdicts({}); setOthersVerdicts({}); setDbMsg("שגיאת טעינה מהשרת: "+(error.message||error)); return; }
+      if(!data){ setVerdicts({}); setOthersVerdicts({}); setDbMsg("לא התקבלו נתונים מהשרת"); return; }
+      const own={}; const others={}; let othersN=0;
       data.forEach(r=>{
         if(r.user_id===user.id){ own[r.vkey]={status:r.status||undefined,relation:r.relation||undefined,note:r.note||undefined,fusion:!!r.fusion}; }
-        else { (others[r.vkey]=others[r.vkey]||[]).push({email:r.user_email||r.user_id,relation:r.relation,status:r.status,note:r.note,fusion:!!r.fusion}); }
+        else { (others[r.vkey]=others[r.vkey]||[]).push({email:r.user_email||r.user_id,relation:r.relation,status:r.status,note:r.note,fusion:!!r.fusion}); othersN++; }
       });
       setVerdicts(own); setOthersVerdicts(others);
+      setDbMsg("נטענו "+data.length+" הכרעות מהשרת · "+othersN+" של חוקרים אחרים");
     });
     sb.from("custom_sources").select("*").then(({data})=>{ if(!data) return; const m={};
       data.forEach(r=>{ (m[r.cid]=m[r.cid]||[]).push({id:r.id,work:r.work,locus:r.locus,note:r.note,user:r.user_email,own:r.user_id===user.id}); });
@@ -410,9 +413,13 @@ function App(){
     setSrcCache(p=>{ if(p[key]) return p; fetchSource(sef).then(txt=>setSrcCache(q=>({...q,[key]:{text:txt}}))).catch(e=>setSrcCache(q=>({...q,[key]:{error:String(e.message||e)}}))); return {...p,[key]:{loading:true}}; });
   }
   useEffect(()=>{ try{localStorage.setItem("rashi_verdicts",JSON.stringify(verdicts));}catch(e){} },[verdicts]);
-  const setVerdict=(k,patch)=> setVerdicts(p=>{ const n={...p}; if(patch===null){delete n[k];} else {n[k]={...(n[k]||{}),...patch};}
-    if(sb&&user){ if(patch===null){ sb.from("verdicts").delete().match({user_id:user.id,vkey:k}); }
-      else { const v=n[k]||{}; const parts=k.split("|"); sb.from("verdicts").upsert({user_id:user.id,user_email:user.email,vkey:k,cid:parts[0],attr_id:parts[1]||"",relation:v.relation||null,status:v.status||null,note:v.note||null,fusion:!!v.fusion,updated_at:new Date().toISOString()},{onConflict:"user_id,vkey"}).then(()=>{}); } }
+  const [saveState,setSaveState] = useState({});
+  function finishSave(k,error){ setSaveState(ss=>({...ss,[k]:error?"error":"saved"})); setDbMsg(error?("שגיאת שמירה: "+(error.message||error)):("נשמר ✓ "+new Date().toLocaleTimeString("he-IL"))); }
+  function writeVerdict(k,v){ if(!(sb&&user)) return; setSaveState(ss=>({...ss,[k]:"saving"}));
+    if(v===null){ sb.from("verdicts").delete().match({user_id:user.id,vkey:k}).then(({error})=>finishSave(k,error)); }
+    else { const parts=k.split("|"); sb.from("verdicts").upsert({user_id:user.id,user_email:user.email,vkey:k,cid:parts[0],attr_id:parts[1]||"",relation:v.relation||null,status:v.status||null,note:v.note||null,fusion:!!v.fusion,updated_at:new Date().toISOString()},{onConflict:"user_id,vkey"}).then(({error})=>finishSave(k,error)); } }
+  const setVerdict=(k,patch,commit=true)=> setVerdicts(p=>{ const n={...p}; if(patch===null){delete n[k];} else {n[k]={...(n[k]||{}),...patch};}
+    if(commit) writeVerdict(k, patch===null?null:n[k]);
     return n; });
 
   useEffect(()=>{
@@ -500,6 +507,7 @@ function App(){
             </form>
         ) : <span style={{color:"#92400e"}}>מצב מקומי — ההכרעות נשמרות בדפדפן זה בלבד (השרת לא מוגדר עדיין).</span>}
         {authMsg && <span style={{color:"#475569",fontSize:12}}>{authMsg}</span>}
+        {dbMsg && <span style={{color:"#0369a1",fontSize:12,fontWeight:"bold"}}>· {dbMsg}</span>}
         <button onClick={exportCSV} style={{marginInlineStart:"auto",fontSize:12,padding:"3px 10px",borderRadius:5,border:"1px solid #0891b2",background:"#fff",color:"#0891b2",cursor:"pointer"}}>⬇ ייצוא CSV</button>
       </div>
       <p dir="rtl" style={{fontSize:13, color:"#64748b", marginTop:0, lineHeight:1.6}}>
@@ -702,7 +710,12 @@ function App(){
                             {a.diffData && <button onClick={()=>setDiffOpen(p=>({...p,[vk]:!p[vk]}))} style={btn(diffOpen[vk],"#7c3aed")}>diff</button>}
                           </div>
                         </div>
-                        <input value={v.note||""} onChange={e=>setVerdict(vk,{note:e.target.value})} placeholder="הערת חוקר…" style={{fontSize:12,padding:"4px 7px",borderRadius:5,border:"1px solid #e2e8f0"}} />
+                        <div style={{display:"flex",gap:6,alignItems:"center"}}>
+                          <input value={v.note||""} onChange={e=>setVerdict(vk,{note:e.target.value},false)} onBlur={()=>setVerdict(vk,{},true)} placeholder="הערת חוקר…" style={{flex:1,fontSize:12,padding:"4px 7px",borderRadius:5,border:"1px solid #e2e8f0"}} />
+                          {saveState[vk]==="saving" && <span style={{fontSize:11,color:"#94a3b8",whiteSpace:"nowrap"}}>שומר…</span>}
+                          {saveState[vk]==="saved" && <span style={{fontSize:11,color:"#16a34a",fontWeight:"bold",whiteSpace:"nowrap"}}>✓ נשמר</span>}
+                          {saveState[vk]==="error" && <span style={{fontSize:11,color:"#dc2626",fontWeight:"bold",whiteSpace:"nowrap"}}>✗ לא נשמר</span>}
+                        </div>
                         {(othersVerdicts[vk]||[]).length>0 && (
                           <div style={{display:"flex",flexDirection:"column",gap:2,marginTop:2,paddingTop:4,borderTop:"1px dashed #e2e8f0"}}>
                             {(othersVerdicts[vk]||[]).map((o,oi)=>(
