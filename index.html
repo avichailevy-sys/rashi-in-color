@@ -131,6 +131,9 @@ const ACT_BY_KEY = {"7:4:1": [{"group": "Talmud Bavli", "work": "בבלי", "sco
 
 const REJECT_REASONS = ["מקור מאוחר לרש\"י / לא היה זמין לו","אין דמיון טקסטואלי מספיק","ייחוס שגוי של המהדיר","לקט/אנתולוגיה, לא מקור ראשוני","כפילות של ייחוס אחר","אחר"];
 const REL_TYPES = [{code:"direct",label:"מקור ישיר"},{code:"idea",label:"מקבילה רעיונית"},{code:"later",label:"מקור מאוחר שמצטט"},{code:"phrase",label:"ביטוי/לשון משותפים בלבד"},{code:"none",label:"לא קשור"},{code:"other",label:"אחר"}];
+function relLabel(code){ const r=REL_TYPES.find(x=>x.code===code); return r?r.label:""; }
+function shortName(email){ return (email||"").split("@")[0]; }
+function verdictText(o){ const parts=[]; if(o.relation) parts.push(relLabel(o.relation)); if(o.status==="confirmed") parts.push("✓ אושר"); if(o.status==="rejected") parts.push("✗ נפסל"); if(o.fusion) parts.push("🔗 הלחם"); return parts.join(" · ")||"(ללא הכרעה)"; }
 
 function btn(active,color){ return {fontSize:11,padding:"2px 8px",borderRadius:5,cursor:"pointer",border:"1px solid "+color,background:active?color:"#fff",color:active?"#fff":color}; }
 
@@ -353,16 +356,21 @@ function App(){
   const [authEmail,setAuthEmail] = useState("");
   const [authMsg,setAuthMsg] = useState("");
   const [customSources,setCustomSources] = useState({});
+  const [othersVerdicts,setOthersVerdicts] = useState({});
   useEffect(()=>{ if(!sb) return; let on=true;
     sb.auth.getSession().then(({data})=>{ if(on) setUser((data&&data.session&&data.session.user)||null); });
     const r=sb.auth.onAuthStateChange((_e,sess)=> setUser((sess&&sess.user)||null));
     return ()=>{ on=false; if(r&&r.data&&r.data.subscription) r.data.subscription.unsubscribe(); };
   },[]);
   useEffect(()=>{ if(!sb||!user) return;
-    sb.from("verdicts").select("*").eq("user_id",user.id).then(({data,error})=>{
-      if(error||!data) return; const obj={};
-      data.forEach(r=>{ obj[r.vkey]={status:r.status||undefined,relation:r.relation||undefined,note:r.note||undefined,fusion:!!r.fusion}; });
-      setVerdicts(obj);
+    sb.from("verdicts").select("*").then(({data,error})=>{
+      if(error||!data){ setVerdicts({}); setOthersVerdicts({}); return; }
+      const own={}; const others={};
+      data.forEach(r=>{
+        if(r.user_id===user.id){ own[r.vkey]={status:r.status||undefined,relation:r.relation||undefined,note:r.note||undefined,fusion:!!r.fusion}; }
+        else { (others[r.vkey]=others[r.vkey]||[]).push({email:r.user_email||r.user_id,relation:r.relation,status:r.status,note:r.note,fusion:!!r.fusion}); }
+      });
+      setVerdicts(own); setOthersVerdicts(others);
     });
     sb.from("custom_sources").select("*").then(({data})=>{ if(!data) return; const m={};
       data.forEach(r=>{ (m[r.cid]=m[r.cid]||[]).push({id:r.id,work:r.work,locus:r.locus,note:r.note,user:r.user_email,own:r.user_id===user.id}); });
@@ -695,6 +703,17 @@ function App(){
                           </div>
                         </div>
                         <input value={v.note||""} onChange={e=>setVerdict(vk,{note:e.target.value})} placeholder="הערת חוקר…" style={{fontSize:12,padding:"4px 7px",borderRadius:5,border:"1px solid #e2e8f0"}} />
+                        {(othersVerdicts[vk]||[]).length>0 && (
+                          <div style={{display:"flex",flexDirection:"column",gap:2,marginTop:2,paddingTop:4,borderTop:"1px dashed #e2e8f0"}}>
+                            {(othersVerdicts[vk]||[]).map((o,oi)=>(
+                              <div key={oi} title={o.note||""} style={{fontSize:11,color:"#475569",display:"flex",gap:6,alignItems:"center"}}>
+                                <span style={{background:"#e0e7ff",color:"#3730a3",borderRadius:4,padding:"1px 6px",fontWeight:"bold"}}>{shortName(o.email)}</span>
+                                <span>{verdictText(o)}</span>
+                                {o.note && <span style={{color:"#94a3b8",fontStyle:"italic"}}>— {o.note}</span>}
+                              </div>
+                            ))}
+                          </div>
+                        )}
                         {a.diffData && diffOpen[vk] && <DiffView data={a.diffData} />}
                       </div>
                     );})}
