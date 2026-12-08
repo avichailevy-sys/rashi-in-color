@@ -707,7 +707,7 @@ function App(){
                           <div style={{display:"flex",flexDirection:"column",gap:2,marginTop:2,paddingTop:4,borderTop:"1px dashed #e2e8f0"}}>
                             {(othersVerdicts[vk]||[]).map((o,oi)=>(
                               <div key={oi} title={o.note||""} style={{fontSize:11,color:"#475569",display:"flex",gap:6,alignItems:"center"}}>
-                                <span style={{background:"#e0e7ff",color:"#3730a3",borderRadius:4,padding:"1px 6px",fontWeight:"bold"}}>{shortName(o.email)}</span>
+                                <span style={{background:"#e0e7ff",color:"#3730a3",borderRadius:4,padding:"1px 6px",fontWeight:"bold"}}>{o.email}</span>
                                 <span>{verdictText(o)}</span>
                                 {o.note && <span style={{color:"#94a3b8",fontStyle:"italic"}}>— {o.note}</span>}
                               </div>
